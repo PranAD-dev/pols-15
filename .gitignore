@@ -1,0 +1,32 @@
+.env
+.env.local
+.env.*.local
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+*.log
+.DS_Store
+.uagents/
+agent_storage/
+
+# Frontend
+node_modules/
+dist/
+.cache/
+*.tsbuildinfo
+
+# Build artifacts / runtime
+*.pid
+.pytest_cache/
+.mypy_cache/
+
+# OS
+.DS_Store
+Thumbs.db

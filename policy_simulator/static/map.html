@@ -1,0 +1,1378 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>STATUM — Policy Impact Simulator</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&family=Space+Grotesk:wght@400;500;700&family=Plus+Jakarta+Sans:wght@300;400;600;800&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js"></script>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css" rel="stylesheet"/>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script>
+  tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        colors: { "primary": "#00f0ff", "background": "#020205", "surface": "#08080c" },
+        fontFamily: {
+          "headline": ["Plus Jakarta Sans", "sans-serif"],
+          "body": ["Inter", "sans-serif"],
+          "label": ["Space Grotesk", "sans-serif"]
+        },
+      },
+    },
+  }
+</script>
+<style type="text/tailwindcss">
+  @layer utilities {
+    .glass-blur { @apply backdrop-blur-3xl bg-black/40 border border-white/10; }
+    .cosmic-gradient { background: radial-gradient(circle at center, #10101a 0%, #020205 100%); }
+    .floating-card { @apply glass-blur rounded-xl border border-white/5 p-4 text-[10px] uppercase tracking-widest font-label; }
+  }
+  body, html { margin:0; padding:0; height:100%; overflow:hidden; background-color:#020205; }
+  .bg-map { position:absolute; top:0; bottom:0; width:100%; z-index:0; }
+  .mapboxgl-ctrl-bottom-right, .mapboxgl-ctrl-bottom-left { display:none !important; }
+  /* Landing only: decorative globe — no pan/zoom grab */
+  #page-upload #landing-map {
+    pointer-events: none;
+  }
+  #page-upload #landing-map .mapboxgl-canvas {
+    cursor: default !important;
+  }
+  .upload-btn-glow {
+    box-shadow:
+      0 0 0 1px rgba(0,240,255,0.35),
+      0 0 28px rgba(0,240,255,0.45),
+      0 0 56px rgba(0,240,255,0.2),
+      0 12px 40px rgba(0,0,0,0.55);
+  }
+  .upload-btn-glow:hover {
+    box-shadow:
+      0 0 0 1px rgba(0,240,255,0.55),
+      0 0 36px rgba(0,240,255,0.55),
+      0 0 72px rgba(0,240,255,0.28),
+      0 14px 48px rgba(0,0,0,0.6);
+  }
+  /* Landing hero: readable on map without a panel */
+  .landing-readable-headline {
+    color: #f8fafc;
+    text-shadow:
+      0 0 1px rgba(0,0,0,0.8),
+      0 1px 2px rgba(0,0,0,0.95),
+      0 2px 16px rgba(0,0,0,0.75),
+      0 4px 32px rgba(0,0,0,0.5);
+  }
+  .landing-readable-primary {
+    color: #7df9ff;
+    text-shadow:
+      0 0 1px rgba(0,0,0,0.9),
+      0 1px 2px rgba(0,0,0,0.95),
+      0 2px 20px rgba(0,0,0,0.8),
+      0 0 24px rgba(0,240,255,0.35);
+  }
+  .landing-readable-muted {
+    color: rgba(248,250,252,0.92);
+    text-shadow:
+      0 0 1px rgba(0,0,0,0.85),
+      0 1px 3px rgba(0,0,0,0.9),
+      0 2px 14px rgba(0,0,0,0.65);
+  }
+  .landing-readable-label {
+    text-shadow: 0 0 1px rgba(0,0,0,0.8), 0 1px 4px rgba(0,0,0,0.85);
+  }
+</style>
+<style>
+  /* Page system */
+  .page { display:none; position:absolute; top:0; left:0; width:100vw; height:100vh; }
+  .page.active { display:block; }
+
+  /* Agent sidebar — match landing frosted panels */
+  #agent-sidebar {
+    position:absolute; top:0; right:-440px; width:440px; height:100vh;
+    background:rgba(2,2,8,0.92); backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px);
+    border-left:1px solid rgba(255,255,255,0.08); z-index:50;
+    transition:right 0.3s ease; display:flex; flex-direction:column; overflow:hidden;
+  }
+  #agent-sidebar.open { right:0; }
+  .cat-card {
+    margin:8px 14px; overflow:hidden;
+    border-radius:14px; border:1px solid rgba(255,255,255,0.08);
+    background:rgba(0,0,0,0.35); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+  }
+  .cat-header { padding:14px 16px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; transition:background 0.2s; }
+  .cat-header:hover { background:rgba(255,255,255,0.04); }
+  .cat-arrow { font-size:12px; color:rgba(255,255,255,0.25); margin-left:8px; transition:transform 0.2s; }
+  .cat-card.open .cat-arrow { transform:rotate(90deg); }
+  .cat-details { display:none; border-top:1px solid rgba(255,255,255,0.06); }
+  .cat-card.open .cat-details { display:block; }
+  .cat-agents-list { display:none; }
+  .cat-agents-list.open { display:block; }
+  .cat-details-toggle {
+    display:block; width:100%; padding:10px 16px; font-size:10px; color:rgba(0,240,255,0.85);
+    background:rgba(0,0,0,0.25); border:none; border-top:1px solid rgba(255,255,255,0.06);
+    cursor:pointer; text-align:left; font-family:'Space Grotesk',sans-serif;
+    text-transform:uppercase; letter-spacing:0.2em; font-weight:600;
+    transition:background 0.2s, color 0.2s;
+  }
+  .cat-details-toggle:hover { background:rgba(0,240,255,0.08); color:#00f0ff; }
+  .agent-scenario {
+    font-size:11px; color:rgba(0,240,255,0.75); line-height:1.5;
+    padding:8px 12px; background:rgba(0,240,255,0.06);
+    border-left:2px solid rgba(0,240,255,0.35); border-radius:8px; margin-top:8px;
+  }
+  .agent-card { border-color:rgba(255,255,255,0.05) !important; }
+
+  /* Agent chat panel */
+  #agent-chat-panel {
+    position:absolute; bottom:20px; right:460px; width:380px; height:520px;
+    background:rgba(2,2,8,0.94); backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px);
+    border:1px solid rgba(255,255,255,0.08); border-radius:16px; z-index:55;
+    display:none; flex-direction:column; overflow:hidden;
+    box-shadow:0 8px 32px rgba(0,0,0,0.6);
+  }
+  #agent-chat-panel.open { display:flex; }
+  .chat-header { padding:14px 16px; border-bottom:1px solid rgba(255,255,255,0.06); display:flex; justify-content:space-between; align-items:center; flex-shrink:0; }
+  .chat-messages { flex:1; overflow-y:auto; padding:12px 16px; display:flex; flex-direction:column; gap:10px; min-height:0; }
+  .chat-msg { max-width:85%; padding:10px 14px; border-radius:12px; font-size:12px; line-height:1.6; word-wrap:break-word; }
+  .chat-msg.user { align-self:flex-end; background:rgba(0,240,255,0.12); border:1px solid rgba(0,240,255,0.2); color:rgba(255,255,255,0.85); }
+  .chat-msg.agent { align-self:flex-start; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.08); color:rgba(255,255,255,0.75); }
+  .chat-msg.typing { color:rgba(255,255,255,0.3); font-style:italic; }
+  .chat-input-area { padding:12px; border-top:1px solid rgba(255,255,255,0.06); display:flex; gap:8px; flex-shrink:0; }
+  .chat-input-area input { flex:1; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:10px; padding:8px 14px; color:white; font-size:12px; outline:none; font-family:inherit; }
+  .chat-input-area input:focus { border-color:rgba(0,240,255,0.3); }
+  .chat-input-area button { width:36px; height:36px; border-radius:10px; background:rgba(0,240,255,0.15); border:1px solid rgba(0,240,255,0.3); color:#00f0ff; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+  .chat-input-area button:hover { background:rgba(0,240,255,0.25); }
+
+  /* Zone reveal flash */
+  @keyframes zoneFlash {
+    0% { opacity:0; transform:scale(0.8); }
+    50% { opacity:1; transform:scale(1.05); }
+    100% { opacity:1; transform:scale(1); }
+  }
+  .zone-item-enter { animation: zoneFlash 0.5s ease-out; }
+
+  /* Chrome-style view tabs */
+  .view-tab {
+    padding:8px 18px; font-size:11px; font-family:'Space Grotesk',sans-serif;
+    text-transform:uppercase; letter-spacing:0.08em; outline:none;
+    color:rgba(255,255,255,0.3); background:rgba(255,255,255,0.03);
+    border:1px solid rgba(255,255,255,0.06); border-bottom:none;
+    border-radius:10px 10px 0 0; cursor:pointer; transition:all 0.2s;
+    display:inline-flex; align-items:center; gap:5px;
+  }
+  .view-tab:hover:not(:disabled) { color:rgba(255,255,255,0.6); background:rgba(255,255,255,0.06); }
+  .view-tab.active { color:#00f0ff; background:rgba(0,240,255,0.06); border-color:rgba(0,240,255,0.2); }
+  .view-tab:disabled { opacity:0.3; cursor:not-allowed; }
+  .view-tab .tab-dot { width:6px; height:6px; border-radius:50%; background:currentColor; opacity:0.5; }
+  .view-tab.active .tab-dot { opacity:1; }
+
+  /* Knowledge graph */
+  .node-label { font-size:11px; fill:rgba(248,250,252,0.75); pointer-events:none; }
+  .edge-label { font-size:9px; fill:rgba(148,163,184,0.45); pointer-events:none; }
+  #graph-overlay { transition: opacity 0.3s ease; }
+
+  /* Processing / globe graph canvas */
+  .graph-canvas-area { background:rgba(0,0,0,0.22); }
+</style>
+</head>
+<body class="dark bg-background text-white font-body cosmic-gradient">
+<script>
+  // Embed mode (iframed from the website's results page) — strip all chrome
+  // and show ONLY the globe full-bleed. URL: /map/<id>?embed=true
+  (function () {
+    if (new URLSearchParams(window.location.search).get('embed') === 'true') {
+      document.documentElement.classList.add('is-embed');
+    }
+  })();
+</script>
+<style>
+  html.is-embed body > nav.absolute.top-0,
+  html.is-embed div.absolute.top-0.w-full.z-30,
+  html.is-embed #view-tabs,
+  html.is-embed #pipeline-sidebar { display: none !important; }
+  html.is-embed body > .flex.h-full { padding-top: 0 !important; height: 100vh !important; }
+  html.is-embed #globe-map { top: 0 !important; }
+  html.is-embed #page-processing { padding: 0 !important; }
+  html.is-embed { background: transparent !important; }
+</style>
+
+<!-- ════════════ PAGE 1: LANDING / UPLOAD ════════════ -->
+<div id="page-upload" class="page active">
+  <div id="landing-map" class="bg-map"></div>
+
+  <div class="landing-dim-full" aria-hidden="true"></div>
+  <div class="landing-dim-center" aria-hidden="true"></div>
+  <div class="landing-hero-blur" aria-hidden="true"></div>
+
+  <!-- Nav -->
+  <nav class="absolute top-0 w-full z-30 px-16 py-14 pointer-events-none">
+    <div class="text-xl font-black tracking-[-0.04em] font-headline pointer-events-auto cursor-pointer text-white">
+      STATUM
+    </div>
+  </nav>
+
+  <!-- Center hero -->
+  <div class="absolute inset-0 z-10 flex items-center justify-center pointer-events-none py-20 px-6">
+    <div class="relative max-w-xl w-full flex flex-col items-center text-center pointer-events-auto">
+      <div class="space-y-6 w-full">
+        <h2 class="text-primary/80 text-[10px] font-bold tracking-[0.5em] font-label uppercase landing-readable-label">
+          STATUM
+        </h2>
+
+        <h1 class="text-5xl font-extrabold leading-[1.05] tracking-tighter font-headline landing-readable-headline">
+          Upload a policy.<br />
+          <span class="landing-readable-primary">See its impact across cities and populations.</span>
+        </h1>
+
+        <p class="mx-auto max-w-lg text-white/58 text-base leading-7">
+          Model impact across regions, populations, and costs in seconds.
+        </p>
+      </div>
+
+      <div class="mt-10 flex flex-col items-center gap-4">
+        <button
+          id="upload-btn"
+          type="button"
+          onclick="document.getElementById('file-input').click()"
+          class="group h-14 px-8 rounded-full border border-white/10 bg-black/45 backdrop-blur-xl text-white text-[11px] font-bold tracking-[0.24em] uppercase transition-all duration-300 hover:border-primary/40 hover:bg-black/55 hover:shadow-[0_0_30px_rgba(34,211,238,0.14)] flex items-center gap-3"
+        >
+          <span class="material-symbols-outlined text-[18px] text-primary/80 transition-colors duration-300 group-hover:text-primary">
+            upload_file
+          </span>
+          <span>Upload policy PDF</span>
+        </button>
+
+        <input type="file" id="file-input" accept=".pdf" class="hidden" />
+
+        <button id="text-toggle-btn" class="text-[10px] font-label uppercase tracking-[0.3em] text-white/30 hover:text-primary transition-colors cursor-pointer">
+          Or paste policy text
+        </button>
+
+        <div id="text-input-wrap" class="hidden w-80">
+          <textarea id="policy-text-input" class="w-full h-24 bg-black/50 border border-white/10 rounded-xl text-white/80 text-sm p-3 font-body resize-none focus:border-primary/50 focus:outline-none" placeholder="Paste policy text here..."></textarea>
+        </div>
+
+        <div class="mt-8 w-full max-w-md text-left">
+          <label for="place-scope" class="block text-[10px] font-label uppercase tracking-[0.28em] text-white/45 mb-2">Simulation region (U.S.)</label>
+          <input type="text" id="place-scope" name="place-scope" placeholder="e.g. Austin, Texas, United States"
+            class="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white/90 placeholder:text-white/35 focus:border-primary/40 focus:outline-none focus:ring-1 focus:ring-primary/30" />
+          <p class="mt-2 text-[11px] text-white/38 leading-relaxed">Used for zones, retrieval, and the map. PDF text still drives policy mechanics.</p>
+        </div>
+      </div>
+
+      <!-- File selected state -->
+      <div id="file-selected" class="hidden text-[11px] font-label text-white/50 mt-4">
+        <span id="file-name"></span>
+        <span class="text-primary ml-2">Ready</span>
+      </div>
+
+      <!-- Analyze button (appears after file/text) -->
+      <button id="analyze-btn" class="hidden mt-4 px-8 h-12 bg-primary/20 border border-primary/40 text-primary text-xs font-bold tracking-widest uppercase rounded-full hover:bg-primary/30 transition-all duration-300 shadow-[0_0_20px_rgba(0,240,255,0.2)]" onclick="startAnalysis()">
+        <span class="material-symbols-outlined text-sm align-middle mr-2">bolt</span>
+        Begin Simulation
+      </button>
+    </div>
+  </div>
+
+  <!-- Bottom status bar -->
+  <div class="absolute bottom-0 w-full pb-16 pt-6 px-8 z-30 flex justify-center pointer-events-none">
+    <div class="px-7 py-2.5 rounded-full bg-black/35 backdrop-blur-xl border border-white/5 flex items-center gap-5">
+      <span class="w-1.5 h-1.5 rounded-full bg-primary/60"></span>
+      <div class="flex gap-3 text-[9px] font-label uppercase tracking-[0.2em] text-white/30">
+        <span>Parsing Policy</span>
+        <span class="text-white/10">/</span>
+        <span>Building Graph</span>
+        <span class="text-white/10">/</span>
+        <span>Simulating Agents</span>
+        <span class="text-white/10">/</span>
+        <span class="text-white/40">Mapping Impact</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════ PAGE 2: LIVE ANALYSIS ════════════ -->
+<div id="page-processing" class="page">
+  <!-- Header -->
+  <div class="absolute top-0 w-full z-30 px-8 py-5 flex justify-between items-center border-b border-white/5 bg-background/80 backdrop-blur-xl">
+    <div class="text-xl font-black tracking-tighter font-headline cursor-pointer" onclick="showPage('page-upload')">STATUM</div>
+    <div id="status-badge" class="hidden"></div>
+  </div>
+
+  <div class="flex h-full pt-[60px]">
+    <!-- Globe + Knowledge Graph area (left) -->
+    <div class="flex-1 relative">
+      <!-- Chrome-style tab bar -->
+      <div id="view-tabs" class="absolute top-0 left-0 right-0 z-30 flex items-end gap-1 px-4 pt-3 pb-0 bg-background" style="height:44px; border-bottom:1px solid rgba(255,255,255,0.06);">
+        <button class="view-tab active" id="tab-globe" onclick="switchTab('globe')">
+          <span class="tab-dot"></span>Globe
+        </button>
+      </div>
+
+      <!-- Globe (always rendered) -->
+      <div id="globe-map" class="absolute inset-0"></div>
+
+      <!-- Globe overlays (hidden when graph tab is active) -->
+      <div id="globe-overlays">
+        <!-- Policy info overlay (top-left of globe) -->
+        <div id="globe-policy-panel" class="hidden absolute top-14 left-4 z-20 glass-blur rounded-xl p-5 max-w-[320px]">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-[10px] font-label uppercase tracking-[0.2em] text-primary">Analysis</span>
+          </div>
+          <div id="globe-policy-name" class="text-sm font-semibold font-headline mb-1"></div>
+          <div id="globe-summary" class="text-[11px] text-white/40 leading-relaxed mb-3"></div>
+          <div class="flex gap-3 text-[10px] font-label flex-wrap">
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-primary/60"></span>Pending</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Positive</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Neutral</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-red-500"></span>Negative</div>
+          </div>
+        </div>
+
+        <!-- Zone reveal name flash -->
+        <div id="zone-reveal-label" class="hidden absolute top-1/2 left-[calc(50%-180px)] -translate-y-1/2 z-20 pointer-events-none">
+          <div class="text-4xl font-black font-headline text-white drop-shadow-2xl tracking-tight" id="zone-reveal-name"></div>
+          <div class="text-[10px] font-label uppercase tracking-[0.3em] text-primary mt-2" id="zone-reveal-sub">Zone Identified</div>
+        </div>
+
+        <!-- Zone navigation (bottom center) -->
+        <div id="zone-nav" class="hidden absolute bottom-6 left-[calc(50%-180px)] -translate-x-1/2 z-20 flex items-center gap-4">
+          <button id="next-zone-btn" onclick="revealNextZone()" class="glass-blur px-8 py-3 rounded-full border border-primary/30 text-primary text-xs font-bold tracking-widest uppercase hover:bg-primary/10 transition-all shadow-[0_0_20px_rgba(0,240,255,0.2)] flex items-center gap-2">
+            <span class="material-symbols-outlined text-sm">arrow_forward</span>
+            Next Zone
+          </button>
+          <span id="zone-counter" class="text-[10px] font-label text-white/30 uppercase tracking-wider"></span>
+        </div>
+
+        <!-- Zone detail popup -->
+        <div id="zone-detail" class="hidden absolute bottom-6 left-[calc(50%-180px)] -translate-x-1/2 z-20 glass-blur rounded-xl p-5 min-w-[360px] max-w-[440px]">
+          <button class="absolute top-3 right-4 text-white/30 hover:text-white text-lg" onclick="closeZoneDetail()">&times;</button>
+          <h2 id="detail-zone" class="text-sm font-bold font-headline mb-1"></h2>
+          <div id="detail-score" class="text-3xl font-black font-headline mb-2"></div>
+          <div id="detail-breakdown" class="text-[11px] font-label space-y-1"></div>
+          <button id="more-details-btn" class="mt-4 px-5 py-2 text-[10px] font-label uppercase tracking-widest border border-primary/30 text-primary rounded-full hover:bg-primary/10 transition-all" onclick="openAgentSidebar()">
+            <span class="material-symbols-outlined text-xs align-middle mr-1">group</span>
+            View Agent Details
+          </button>
+        </div>
+      </div>
+
+      <!-- Knowledge Graph overlay (shown when graph tab is active) -->
+      <div id="graph-overlay" class="absolute inset-0 hidden" style="top:44px; z-index:15; background:#020205;">
+        <svg id="graph-svg" class="w-full h-full"></svg>
+      </div>
+
+    </div>
+
+    <!-- Sidebar (right) -->
+    <div id="pipeline-sidebar" class="w-[360px] bg-surface/80 overflow-y-auto p-6 space-y-6 border-l border-white/5 flex-shrink-0">
+      <div id="policy-info" class="hidden space-y-4">
+        <h3 class="text-[10px] font-label uppercase tracking-[0.3em] text-primary">Policy Analysis</h3>
+        <p id="place-scope-label" class="text-[10px] font-label text-white/35"></p>
+        <p id="policy-summary-text" class="text-xs text-white/50 leading-relaxed"></p>
+        <div id="rules-list" class="space-y-2"></div>
+      </div>
+
+      <div id="zones-discovered" class="hidden space-y-3">
+        <h3 class="text-[10px] font-label uppercase tracking-[0.3em] text-primary">Zones Discovered</h3>
+        <div id="zones-list" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent sidebar -->
+  <div id="agent-sidebar">
+    <div class="px-5 py-4 border-b border-white/5 flex justify-between items-center flex-shrink-0">
+      <h2 id="sidebar-zone-title" class="text-sm font-bold font-headline"></h2>
+      <button class="text-white/30 hover:text-white text-lg" onclick="closeAgentSidebar()">&times;</button>
+    </div>
+    <div class="px-5 py-4 border-b border-white/5 flex-shrink-0">
+      <div id="sidebar-zone-score" class="text-2xl font-black font-headline mb-1"></div>
+      <div id="sidebar-zone-label" class="text-[10px] font-label text-white/40 uppercase tracking-wider"></div>
+      <div id="sidebar-majority" class="mt-3 text-xs text-white/60 leading-relaxed p-3 bg-white/3 rounded-lg border border-white/5"></div>
+    </div>
+    <div id="agent-list" class="flex-1 overflow-y-auto py-2"></div>
+  </div>
+
+  <!-- Agent Chat Panel -->
+  <div id="agent-chat-panel">
+    <div class="chat-header">
+      <div>
+        <h2 id="chat-agent-name" class="text-sm font-bold font-headline"></h2>
+        <div id="chat-agent-meta" class="text-[10px] font-label text-white/40 uppercase tracking-wider"></div>
+      </div>
+      <button class="text-white/30 hover:text-white text-lg" onclick="closeChat()">&times;</button>
+    </div>
+    <div id="chat-messages" class="chat-messages"></div>
+    <div class="chat-input-area">
+      <input type="text" id="chat-input" placeholder="Ask this agent about the policy..." onkeydown="if(event.key==='Enter')sendChat()" />
+      <button id="chat-send-btn" onclick="sendChat()">
+        <span class="material-symbols-outlined text-sm">send</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const API = window.location.origin;
+  // The map agent injects this when serving /map/<session_id>. We detect the
+  // un-replaced placeholder by its prefix so the comparison string itself
+  // doesn't get touched by str.replace on the server side.
+  window.MAP_SESSION_ID = "__MAP_SESSION_PLACEHOLDER__";
+  window.HAS_SESSION = !!window.MAP_SESSION_ID && !window.MAP_SESSION_ID.startsWith("__MAP_SESSION_");
+
+  // If the page was opened from a pipeline run, swap the active page IMMEDIATELY
+  // (this script tag is at the end of <body>, so the page divs already exist).
+  // No flash of the upload UI.
+  if (window.HAS_SESSION) {
+    try {
+      const up = document.getElementById('page-upload');
+      const pr = document.getElementById('page-processing');
+      if (up) up.classList.remove('active');
+      if (pr) pr.classList.add('active');
+    } catch (e) { console.error('page swap failed', e); }
+  }
+
+  let uploadedFile = null, currentJobId = null, analysisResult = null;
+  let mapInstance = null, currentDetailZone = null, pulsePhase = 0;
+  let zoneFeatures = [], pulseFeatures = [];
+  let pendingZones = [], revealedCount = 0, zonesReady = false;
+  let globeSpinAnim = null, revealBusy = false;
+  let parsedPolicyData = null;
+  let graphData = null, graphRendered = false, activeTab = 'globe';
+  let defaultPlaceScope = "San Francisco Bay Area, California, United States";
+
+  // ─── Landing map ────────────────────────────────────────
+  mapboxgl.accessToken = 'MAPBOX_TOKEN_PLACEHOLDER';
+
+  function initLandingMap() {
+    // When opened from the policy pipeline, skip the landing globe entirely.
+    if (window.HAS_SESSION) return;
+    const LANDING_CENTER_US = [-98.35, 39.5];
+    const landingMap = new mapboxgl.Map({
+      container: 'landing-map',
+      style: 'mapbox://styles/mapbox/dark-v11',
+      center: LANDING_CENTER_US,
+      zoom: 2.55,
+      pitch: 32,
+      bearing: 0,
+      projection: 'globe',
+      antialias: true,
+      interactive: true,
+      maxPitch: 85
+    });
+    landingMap.on('load', () => {
+      try { landingMap.setProjection('globe'); } catch (e) { /* noop */ }
+      const lat = LANDING_CENTER_US[1];
+      let lng = LANDING_CENTER_US[0];
+      const degPerFrame = 0.032;
+      function spinGlobe() {
+        lng -= degPerFrame;
+        if (lng < -180) lng += 360;
+        landingMap.setCenter([lng, lat]);
+        requestAnimationFrame(spinGlobe);
+      }
+      spinGlobe();
+    });
+  }
+
+  fetch(API + '/api/config').then(r => r.json()).then(d => {
+    if (d.mapbox_token) mapboxgl.accessToken = d.mapbox_token;
+    if (d.default_place_scope) defaultPlaceScope = d.default_place_scope;
+    const ps = document.getElementById('place-scope');
+    if (ps && !ps.value) ps.placeholder = defaultPlaceScope;
+    const scl = document.getElementById('step-context-label');
+    if (scl) {
+      if (d.perplexity_configured) scl.textContent = 'Gathering sources (Perplexity Sonar)';
+      else scl.textContent = 'Gathering sources (web)';
+    }
+    initLandingMap();
+  }).catch(() => { initLandingMap(); });
+
+  // ─── File upload ────────────────────────────────────────
+  const fileInput = document.getElementById('file-input');
+  const analyzeBtn = document.getElementById('analyze-btn');
+  const uploadBtn = document.getElementById('upload-btn');
+
+  fileInput.addEventListener('change', () => { if (fileInput.files.length) handleFile(fileInput.files[0]); });
+  document.getElementById('text-toggle-btn').addEventListener('click', () => {
+    const w = document.getElementById('text-input-wrap');
+    w.classList.toggle('hidden');
+    analyzeBtn.classList.remove('hidden');
+  });
+  document.getElementById('policy-text-input').addEventListener('input', (e) => {
+    if (e.target.value.trim().length > 20) analyzeBtn.classList.remove('hidden');
+  });
+
+  function handleFile(file) {
+    if (!file.name.toLowerCase().endsWith('.pdf')) { alert('Please upload a PDF'); return; }
+    uploadedFile = file;
+    document.getElementById('file-name').textContent = file.name;
+    document.getElementById('file-selected').classList.remove('hidden');
+    startAnalysis();
+  }
+
+  async function startAnalysis() {
+    analyzeBtn.disabled = true;
+    analyzeBtn.innerHTML = '<span class="material-symbols-outlined text-sm align-middle mr-2 animate-spin">progress_activity</span>Uploading...';
+    if (uploadBtn) { uploadBtn.disabled = true; uploadBtn.innerHTML = '<span class="material-symbols-outlined text-sm align-middle mr-2 animate-spin">progress_activity</span><span>Uploading...</span>'; }
+    try {
+      const placeScope = (document.getElementById('place-scope') && document.getElementById('place-scope').value.trim()) || defaultPlaceScope;
+      if (uploadedFile) {
+        const fd = new FormData(); fd.append('file', uploadedFile);
+        const ur = await fetch(API + '/api/upload', { method: 'POST', body: fd });
+        const ud = await ur.json();
+        if (ud.error) { alert(ud.error); analyzeBtn.disabled = false; return; }
+        currentJobId = ud.job_id;
+        await fetch(API + '/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job_id: currentJobId, place_scope: placeScope }) });
+      } else {
+        const text = document.getElementById('policy-text-input').value.trim();
+        if (!text) { alert('Enter policy text'); analyzeBtn.disabled = false; return; }
+        const r = await fetch(API + '/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ policy_text: text, place_scope: placeScope }) });
+        currentJobId = (await r.json()).job_id;
+      }
+      showPage('page-processing');
+      initGlobe();
+      pollStatus();
+    } catch (e) { alert('Error: ' + e.message); analyzeBtn.disabled = false; }
+  }
+
+  // ─── Globe initialization ──────────────────────────────
+  function initGlobe() {
+    if (mapInstance) { mapInstance.resize(); return; }
+
+    const map = new mapboxgl.Map({
+      container: 'globe-map', style: 'mapbox://styles/mapbox/dark-v11',
+      center: [-98.5, 39.8], zoom: 2.5, pitch: 15, bearing: 0,
+      projection: 'globe', antialias: true
+    });
+    mapInstance = map;
+
+    map.on('style.load', () => {
+      map.setFog({ color: 'rgb(8,8,20)', 'high-color': 'rgb(20,20,50)', 'horizon-blend': 0.06, 'space-color': 'rgb(3,3,10)', 'star-intensity': 0.5 });
+      map.addSource('mapbox-dem', { type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1', tileSize: 512, maxzoom: 14 });
+      map.setTerrain({ source: 'mapbox-dem', exaggeration: 1.5 });
+
+      const layers = map.getStyle().layers;
+      let lid; for (const l of layers) { if (l.type === 'symbol' && l.layout && l.layout['text-field']) { lid = l.id; break; } }
+      map.addLayer({
+        id: '3d-buildings', source: 'composite', 'source-layer': 'building',
+        filter: ['==', 'extrude', 'true'], type: 'fill-extrusion', minzoom: 14,
+        paint: {
+          'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 0, '#2d3748', 50, '#4a5568', 100, '#718096'],
+          'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 12, 0, 12.05, ['*', ['get', 'height'], 1.2]],
+          'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 12, 0, 12.05, ['get', 'min_height']],
+          'fill-extrusion-opacity': 0.95, 'fill-extrusion-vertical-gradient': true,
+        }
+      }, lid);
+      map.addLayer({
+        id: 'building-edges', source: 'composite', 'source-layer': 'building',
+        filter: ['==', 'extrude', 'true'], type: 'line', minzoom: 15,
+        paint: { 'line-color': '#00f0ff', 'line-width': 0.5, 'line-opacity': 0.12 }
+      }, lid);
+
+      // Empty sources — zones added dynamically as they're revealed
+      map.addSource('zones', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource('pulse', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+
+      map.addLayer({ id: 'zone-fills', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.25 } });
+      map.addLayer({ id: 'zone-glow', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 12, 'line-opacity': 0.2, 'line-blur': 8 } });
+      map.addLayer({ id: 'zone-outlines', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': 0.9 } });
+      // Zone labels removed — names live in the agent sidebar only, not on the map itself.
+
+      map.addLayer({ id: 'pulse-outer', type: 'circle', source: 'pulse', paint: { 'circle-radius': 30, 'circle-color': ['get', 'color'], 'circle-opacity': 0.12, 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 1.5, 'circle-stroke-opacity': 0.3 } });
+      map.addLayer({ id: 'pulse-inner', type: 'circle', source: 'pulse', paint: { 'circle-radius': 10, 'circle-color': ['get', 'color'], 'circle-opacity': 0.6 } });
+
+      // Pulse animation
+      (function animPulse() {
+        pulsePhase += 0.03;
+        if (map.getLayer('pulse-outer')) {
+          map.setPaintProperty('pulse-outer', 'circle-opacity', 0.08 + Math.sin(pulsePhase) * 0.06);
+          map.setPaintProperty('pulse-outer', 'circle-stroke-opacity', 0.2 + Math.sin(pulsePhase) * 0.15);
+        }
+        requestAnimationFrame(animPulse);
+      })();
+
+      // Zone click handlers
+      map.on('click', 'zone-fills', e => { if (e.features?.length) showZoneDetail(e.features[0].properties.name); });
+      map.on('click', 'pulse-inner', e => { if (e.features?.length) showZoneDetail(e.features[0].properties.name); });
+      map.on('mouseenter', 'zone-fills', () => map.getCanvas().style.cursor = 'pointer');
+      map.on('mouseleave', 'zone-fills', () => map.getCanvas().style.cursor = '');
+
+      startGlobeSpin();
+    });
+    map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+  }
+
+  // ─── Globe spinning ────────────────────────────────────
+  function startGlobeSpin() {
+    let bearing = 0;
+    function spin() {
+      if (!mapInstance) return;
+      bearing += 0.08;
+      mapInstance.setBearing(bearing % 360);
+      globeSpinAnim = requestAnimationFrame(spin);
+    }
+    spin();
+  }
+
+  function stopGlobeSpin() {
+    if (globeSpinAnim) { cancelAnimationFrame(globeSpinAnim); globeSpinAnim = null; }
+  }
+
+  // ─── Polling ────────────────────────────────────────────
+  const STEP_IDS = ['step-context', 'step-parse', 'step-graph', 'step-narratives', 'step-sim', 'step-done'];
+  const STATUS_MAP = {
+    "retrieving_context": "step-context", "parsing_policy": "step-parse",
+    "building_graph": "step-graph", "generating_narratives": "step-narratives",
+    "simulating": "step-sim", "complete": "step-done"
+  };
+  const STATUS_ORDER = ["retrieving_context", "parsing_policy", "building_graph", "generating_narratives", "simulating", "complete"];
+
+  function pipelineStatusIndex(s) {
+    const idx = STATUS_ORDER.indexOf(s);
+    if (idx >= 0) return idx;
+    // Fallback for aliases
+    if (s === 'analyzing') return 0;
+    return 0;
+  }
+
+  async function pollStatus() {
+    if (!currentJobId) return;
+    try {
+      const data = await (await fetch(API + '/api/status/' + currentJobId)).json();
+      const ci = pipelineStatusIndex(data.status);
+      for (let i = 0; i < STEP_IDS.length; i++) {
+        const el = document.getElementById(STEP_IDS[i]);
+        if (!el) continue;
+        const dot = el.querySelector('span');
+        const isComplete = data.status === 'complete';
+        if (i < ci || isComplete) {
+          el.className = 'step-item flex items-center gap-3 text-emerald-400 text-xs font-label';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0';
+        } else if (i === ci) {
+          el.className = 'step-item flex items-center gap-3 text-primary text-xs font-label';
+          dot.className = 'w-2 h-2 rounded-full bg-primary animate-ping flex-shrink-0';
+        } else {
+          el.className = 'step-item flex items-center gap-3 text-white/30 text-xs font-label';
+          dot.className = 'w-2 h-2 rounded-full bg-white/20 flex-shrink-0';
+        }
+      }
+
+      if (data.parsed_policy) {
+        document.getElementById('policy-info').classList.remove('hidden');
+        const pl = document.getElementById('place-scope-label');
+        if (pl) pl.textContent = data.place_scope ? 'Region: ' + data.place_scope : '';
+        document.getElementById('policy-summary-text').textContent = data.parsed_policy.summary;
+        let rh = '';
+        for (const r of data.parsed_policy.rules) {
+          const c = r.impact_magnitude >= 0 ? 'text-emerald-400' : 'text-red-400';
+          rh += '<div class="glass-blur rounded-lg p-3 space-y-1">' +
+            '<div class="flex justify-between"><span class="text-xs font-semibold text-white/80 capitalize">' + r.population_type.replace(/_/g, ' ') + '</span>' +
+            '<span class="text-xs font-bold ' + c + '">' + (r.impact_magnitude >= 0 ? '+' : '') + r.impact_magnitude.toFixed(2) + '</span></div>' +
+            '<div class="text-[10px] text-white/40">' + r.description + '</div></div>';
+        }
+        document.getElementById('rules-list').innerHTML = rh;
+
+        parsedPolicyData = data.parsed_policy;
+
+        // Start zone reveal once we have geographic data
+        if (!zonesReady && data.parsed_policy.geographic_scope?.length) {
+          onZonesAvailable(data.parsed_policy, data.simulation_result || null);
+        }
+      }
+
+      // Knowledge graph data is captured but no tab to enable (KG tab removed).
+      if (data.knowledge_graph && !graphData) {
+        graphData = data.knowledge_graph;
+      }
+
+      if (data.status === 'complete') {
+        analysisResult = data;
+        if (data.simulation_result) {
+          updateZoneColors(data.simulation_result);
+          updateZoneSidebarColors(data.simulation_result);
+        }
+        return;
+      }
+      if (data.status === 'error') {
+        console.error('pipeline error:', data.error || 'Unknown');
+        return;
+      }
+      setTimeout(pollStatus, 1500);
+    } catch (e) { setTimeout(pollStatus, 2000); }
+  }
+
+  // ─── Zone geometry helpers ──────────────────────────────
+  function generatePolygon(center, radiusDeg) {
+    radiusDeg = radiusDeg || 0.08;
+    const [lng, lat] = center;
+    const r = radiusDeg, ry = r * 0.75;
+    const pts = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8;
+      pts.push([lng + Math.cos(a) * r, lat + Math.sin(a) * ry]);
+    }
+    pts.push(pts[0]);
+    return pts;
+  }
+
+  function computeBounds(centers) {
+    const coords = Object.values(centers);
+    if (!coords.length) return { center: [-98.5, 39.8], zoom: 4 };
+    let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+    for (const [lng, lat] of coords) {
+      minLng = Math.min(minLng, lng); maxLng = Math.max(maxLng, lng);
+      minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+    }
+    return { center: [(minLng+maxLng)/2, (minLat+maxLat)/2], bounds: [[minLng-0.5, minLat-0.5], [maxLng+0.5, maxLat+0.5]] };
+  }
+
+  // ─── Zone reveal system ─────────────────────────────────
+  function onZonesAvailable(parsedPolicy, simResult) {
+    zonesReady = true;
+    pendingZones = parsedPolicy.geographic_scope;
+    revealedCount = 0;
+    zoneFeatures = [];
+    pulseFeatures = [];
+
+    // Show policy panel on globe
+    document.getElementById('globe-policy-panel').classList.remove('hidden');
+    document.getElementById('globe-policy-name').textContent = parsedPolicy.policy_name;
+    document.getElementById('globe-summary').textContent = parsedPolicy.summary;
+
+    // If simulation results already available (cached), add all zones instantly with real colors
+    if (simResult) {
+      stopGlobeSpin();
+      for (const zone of pendingZones) {
+        const radius = 0.05 + (zone.population_weight || 0.15) * 0.15;
+        const zd = simResult.zones[zone.name];
+        const score = zd ? zd.impact_score : 0;
+        const polygon = generatePolygon(zone.center, radius);
+        const color = zd ? scoreToHex(score) : '#00f0ff';
+
+        zoneFeatures.push({
+          type: 'Feature',
+          properties: { name: zone.name, score, color },
+          geometry: { type: 'Polygon', coordinates: [polygon] }
+        });
+        pulseFeatures.push({
+          type: 'Feature',
+          properties: { name: zone.name, score, color },
+          geometry: { type: 'Point', coordinates: zone.center }
+        });
+        addZoneToSidebarList(zone.name);
+      }
+      revealedCount = pendingZones.length;
+
+      if (mapInstance && mapInstance.getSource('zones')) {
+        mapInstance.getSource('zones').setData({ type: 'FeatureCollection', features: [...zoneFeatures] });
+        mapInstance.getSource('pulse').setData({ type: 'FeatureCollection', features: [...pulseFeatures] });
+      }
+
+      // Zoom to show all zones
+      updateZoneCounter();
+      updateZoneSidebarColors(simResult);
+      setTimeout(() => zoomToAllZones(), 500);
+
+      // Hide zone nav "Next" button since all are shown
+      const btn = document.getElementById('next-zone-btn');
+      btn.innerHTML = '<span class="material-symbols-outlined text-sm">public</span> View All Zones';
+      btn.onclick = () => zoomToAllZones();
+      document.getElementById('zone-nav').classList.remove('hidden');
+      return;
+    }
+
+    // Otherwise, do the animated reveal
+    document.getElementById('zone-nav').classList.remove('hidden');
+    updateZoneCounter();
+    revealNextZone();
+  }
+
+  function revealNextZone() {
+    if (revealBusy) return;
+
+    if (revealedCount >= pendingZones.length) {
+      // All revealed — zoom out to show everything
+      const btn = document.getElementById('next-zone-btn');
+      btn.innerHTML = '<span class="material-symbols-outlined text-sm">public</span> View All Zones';
+      btn.onclick = () => zoomToAllZones();
+      zoomToAllZones();
+      return;
+    }
+
+    revealBusy = true;
+    stopGlobeSpin();
+    const zone = pendingZones[revealedCount];
+    const radius = 0.05 + (zone.population_weight || 0.15) * 0.15;
+
+    // Disable next button during animation
+    const btn = document.getElementById('next-zone-btn');
+    btn.disabled = true;
+    btn.classList.add('opacity-50');
+
+    // Show zone name flash
+    const label = document.getElementById('zone-reveal-label');
+    document.getElementById('zone-reveal-name').textContent = zone.name;
+    document.getElementById('zone-reveal-sub').textContent = 'Zone ' + (revealedCount + 1) + ' of ' + pendingZones.length + ' identified';
+    label.classList.remove('hidden');
+
+    // Fly to zone
+    mapInstance.flyTo({
+      center: zone.center, zoom: 10, pitch: 60,
+      bearing: Math.random() * 30 - 15,
+      duration: 2500, essential: true
+    });
+
+    setTimeout(() => {
+      // Add zone highlight to map
+      addZoneToGlobe(zone.name, zone.center, 0, radius);
+      addZoneToSidebarList(zone.name);
+      revealedCount++;
+      updateZoneCounter();
+
+      // Hide flash label after a beat
+      setTimeout(() => { label.classList.add('hidden'); }, 1200);
+
+      // Re-enable next button
+      btn.disabled = false;
+      btn.classList.remove('opacity-50');
+      revealBusy = false;
+
+      if (revealedCount >= pendingZones.length) {
+        btn.innerHTML = '<span class="material-symbols-outlined text-sm">public</span> View All Zones';
+        btn.onclick = () => zoomToAllZones();
+      }
+    }, 2800);
+  }
+
+  function addZoneToGlobe(name, center, score, radius) {
+    const polygon = generatePolygon(center, radius);
+    const color = '#00f0ff'; // cyan = pending
+
+    zoneFeatures.push({
+      type: 'Feature',
+      properties: { name, score, color },
+      geometry: { type: 'Polygon', coordinates: [polygon] }
+    });
+    pulseFeatures.push({
+      type: 'Feature',
+      properties: { name, score, color },
+      geometry: { type: 'Point', coordinates: center }
+    });
+
+    mapInstance.getSource('zones').setData({ type: 'FeatureCollection', features: [...zoneFeatures] });
+    mapInstance.getSource('pulse').setData({ type: 'FeatureCollection', features: [...pulseFeatures] });
+  }
+
+  function updateZoneColors(simResult) {
+    zoneFeatures = zoneFeatures.map(f => {
+      const zd = simResult.zones[f.properties.name];
+      if (zd) { f.properties.score = zd.impact_score; f.properties.color = scoreToHex(zd.impact_score); }
+      return f;
+    });
+    pulseFeatures = pulseFeatures.map(f => {
+      const zd = simResult.zones[f.properties.name];
+      if (zd) { f.properties.score = zd.impact_score; f.properties.color = scoreToHex(zd.impact_score); }
+      return f;
+    });
+    if (mapInstance && mapInstance.getSource('zones')) {
+      mapInstance.getSource('zones').setData({ type: 'FeatureCollection', features: [...zoneFeatures] });
+      mapInstance.getSource('pulse').setData({ type: 'FeatureCollection', features: [...pulseFeatures] });
+    }
+  }
+
+  function zoomToAllZones() {
+    if (!pendingZones.length) return;
+    const centersObj = {};
+    pendingZones.forEach(z => centersObj[z.name] = z.center);
+    const geo = computeBounds(centersObj);
+    if (geo.bounds) {
+      mapInstance.fitBounds(geo.bounds, { pitch: 50, bearing: 0, duration: 3000, padding: 100 });
+    }
+  }
+
+  function updateZoneCounter() {
+    document.getElementById('zone-counter').textContent = revealedCount + ' / ' + pendingZones.length + ' zones';
+  }
+
+  function addZoneToSidebarList(name) {
+    const container = document.getElementById('zones-discovered');
+    container.classList.remove('hidden');
+    const list = document.getElementById('zones-list');
+    const div = document.createElement('div');
+    div.className = 'glass-blur rounded-lg p-3 flex items-center gap-3 cursor-pointer hover:border-primary/30 transition-all zone-item-enter';
+    div.innerHTML = '<span class="w-2 h-2 rounded-full bg-primary flex-shrink-0"></span><span class="text-xs font-label text-white/70">' + name + '</span>';
+    div.id = 'zone-item-' + name.replace(/\s+/g, '-');
+    div.onclick = () => {
+      const z = pendingZones.find(z => z.name === name);
+      if (z) mapInstance.flyTo({ center: z.center, zoom: 10, pitch: 60, duration: 1500 });
+      showZoneDetail(name);
+    };
+    list.appendChild(div);
+  }
+
+  function updateZoneSidebarColors(simResult) {
+    for (const zone of pendingZones) {
+      const el = document.getElementById('zone-item-' + zone.name.replace(/\s+/g, '-'));
+      if (!el) continue;
+      const zd = simResult.zones[zone.name];
+      if (!zd) continue;
+      el.innerHTML = '<span class="w-2 h-2 rounded-full flex-shrink-0" style="background-color:' + scoreToHex(zd.impact_score) + '"></span>' +
+        '<span class="text-xs font-label text-white/70">' + zone.name + '</span>' +
+        '<span class="text-xs font-bold ml-auto ' + scoreToTW(zd.impact_score) + '">' + scoreToText(zd.impact_score) + '</span>';
+    }
+  }
+
+  // ─── Score helpers ──────────────────────────────────────
+  function scoreToColor(s) { return s >= 0.05 ? [34,197,94] : s >= -0.05 ? [234,179,8] : s >= -0.3 ? [249,115,22] : [239,68,68]; }
+  function scoreToHex(s) { return '#' + scoreToColor(s).map(v => v.toString(16).padStart(2,'0')).join(''); }
+  function scoreToText(s) { return (s >= 0 ? '+' : '') + s.toFixed(4); }
+  function scoreToTW(s) { return s >= 0.05 ? 'text-emerald-400' : s >= -0.05 ? 'text-amber-400' : s >= -0.3 ? 'text-orange-500' : 'text-red-500'; }
+
+  // ─── Zone detail ────────────────────────────────────────
+  function showZoneDetail(zoneName) {
+    currentDetailZone = zoneName;
+    document.getElementById('detail-zone').textContent = zoneName;
+
+    // Full results available
+    if (analysisResult && analysisResult.simulation_result) {
+      const sim = analysisResult.simulation_result;
+      const zd = sim.zones[zoneName]; if (!zd) return;
+      const se = document.getElementById('detail-score');
+      se.textContent = scoreToText(zd.impact_score);
+      se.className = 'text-3xl font-black font-headline mb-2 ' + scoreToTW(zd.impact_score);
+      let h = '<div class="text-white/40 mb-2">' + zd.agent_count + ' agents simulated</div>';
+      for (const [t, s] of Object.entries(zd.population_breakdown)) {
+        h += '<div class="flex justify-between"><span class="text-white/60 capitalize">' + t.replace(/_/g, ' ') + ' (' + s.count + ')</span><span class="' + scoreToTW(s.avg_sentiment) + '">' + scoreToText(s.avg_sentiment) + '</span></div>';
+      }
+      document.getElementById('detail-breakdown').innerHTML = h;
+      document.getElementById('more-details-btn').classList.remove('hidden');
+      document.getElementById('zone-detail').classList.remove('hidden');
+      document.getElementById('zone-nav').classList.add('hidden');
+      return;
+    }
+
+    // Partial data — show policy rules that affect this zone
+    if (parsedPolicyData) {
+      const rules = parsedPolicyData.rules.filter(r => r.affected_zones.includes(zoneName));
+      const se = document.getElementById('detail-score');
+      if (rules.length) {
+        const avgImpact = rules.reduce((s, r) => s + r.impact_magnitude, 0) / rules.length;
+        se.textContent = scoreToText(avgImpact);
+        se.className = 'text-3xl font-black font-headline mb-2 ' + scoreToTW(avgImpact);
+      } else {
+        se.textContent = 'Indirect';
+        se.className = 'text-xl font-black font-headline mb-2 text-white/40';
+      }
+      let h = '<div class="text-[10px] text-primary/60 uppercase tracking-wider mb-2 font-label">Policy Rules Affecting This Zone</div>';
+      if (rules.length) {
+        for (const r of rules) {
+          const c = scoreToTW(r.impact_magnitude);
+          h += '<div class="glass-blur rounded-lg p-3 mb-2">' +
+            '<div class="flex justify-between mb-1"><span class="text-xs font-semibold text-white/80 capitalize">' + r.population_type.replace(/_/g, ' ') + '</span>' +
+            '<span class="text-xs font-bold ' + c + '">' + scoreToText(r.impact_magnitude) + '</span></div>' +
+            '<div class="text-[10px] text-white/40">' + r.description + '</div>' +
+            '<div class="text-[10px] text-white/20 mt-1">' + (r.demographic_weight * 100).toFixed(0) + '% of zone population</div></div>';
+        }
+      } else {
+        h += '<div class="text-xs text-white/30">Not directly targeted. General population agents will be seeded here.</div>';
+      }
+      h += '<div class="text-[9px] text-white/20 mt-2 flex items-center gap-1"><span class="w-1 h-1 rounded-full bg-primary animate-ping"></span>Simulation running — final scores coming soon</div>';
+      document.getElementById('detail-breakdown').innerHTML = h;
+      document.getElementById('more-details-btn').classList.add('hidden');
+      document.getElementById('zone-detail').classList.remove('hidden');
+      document.getElementById('zone-nav').classList.add('hidden');
+      return;
+    }
+
+    // Nothing available yet
+    document.getElementById('detail-score').textContent = 'Loading...';
+    document.getElementById('detail-score').className = 'text-xl font-black font-headline mb-2 text-white/30';
+    document.getElementById('detail-breakdown').innerHTML = '<div class="text-white/40">Parsing policy...</div>';
+    document.getElementById('more-details-btn').classList.add('hidden');
+    document.getElementById('zone-detail').classList.remove('hidden');
+    document.getElementById('zone-nav').classList.add('hidden');
+  }
+
+  function closeZoneDetail() {
+    document.getElementById('zone-detail').classList.add('hidden');
+    document.getElementById('zone-nav').classList.remove('hidden');
+  }
+
+  // ─── Agent sidebar ──────────────────────────────────────
+  function openAgentSidebar() {
+    if (!currentDetailZone || !analysisResult) return;
+    const sim = analysisResult.simulation_result, zd = sim.zones[currentDetailZone];
+    const agents = (sim.agents || []).filter(a => a.zone === currentDetailZone);
+    document.getElementById('sidebar-zone-title').textContent = currentDetailZone;
+    const se = document.getElementById('sidebar-zone-score');
+    se.textContent = scoreToText(zd.impact_score) + ' impact';
+    se.className = 'text-2xl font-black font-headline mb-1 ' + scoreToTW(zd.impact_score);
+    document.getElementById('sidebar-zone-label').textContent = zd.agent_count + ' agents / ' + Object.keys(zd.population_breakdown).length + ' segments';
+
+    const pos = agents.filter(a => a.sentiment > 0.02).length, neg = agents.filter(a => a.sentiment < -0.02).length, neu = agents.length - pos - neg;
+    let mt = pos > neg && pos > neu ? 'Majority: <strong class="text-emerald-400">Positive</strong> (' + pos + '/' + agents.length + ' favor)'
+      : neg > pos && neg > neu ? 'Majority: <strong class="text-red-400">Negative</strong> (' + neg + '/' + agents.length + ' oppose)'
+      : 'Majority: <strong class="text-amber-400">Mixed</strong> (' + pos + ' pos, ' + neg + ' neg, ' + neu + ' neutral)';
+    document.getElementById('sidebar-majority').innerHTML = mt;
+
+    const cats = {};
+    for (const a of agents) {
+      if (!cats[a.type]) cats[a.type] = { agents: [], ts: 0, ti: 0, current_problems: a.current_problems, policy_impact: a.policy_impact, scenario: a.scenario, key_concerns: a.key_concerns, quote: a.quote };
+      cats[a.type].agents.push(a); cats[a.type].ts += a.sentiment; cats[a.type].ti += a.impact;
+    }
+    const sorted = Object.keys(cats).sort((a, b) => Math.abs(cats[b].ti / cats[b].agents.length) - Math.abs(cats[a].ti / cats[a].agents.length));
+
+    let html = '';
+    for (let ci = 0; ci < sorted.length; ci++) {
+      const type = sorted[ci], cat = cats[type], n = cat.agents.length, avgS = cat.ts / n, avgI = cat.ti / n;
+      const catId = 'cat-' + ci, agId = 'cat-agents-' + ci;
+      let concerns = '';
+      if (cat.key_concerns?.length) { concerns = '<ul class="mt-2 pl-3 space-y-1 list-disc text-[10px] text-white/40">'; for (const c of cat.key_concerns) concerns += '<li>' + c + '</li>'; concerns += '</ul>'; }
+
+      html += '<div class="cat-card" id="' + catId + '"><div class="cat-header" onclick="toggleCategory(\'' + catId + '\')">' +
+        '<div><div class="text-sm font-semibold text-white capitalize font-headline">' + type.replace(/_/g, ' ') + '</div>' +
+        '<div class="text-[10px] font-label text-white/40 mt-0.5">' + n + ' agents / avg impact ' + (avgI >= 0 ? '+' : '') + avgI.toFixed(2) + '</div></div>' +
+        '<div class="flex items-center gap-2"><div class="text-right"><div class="text-base font-bold ' + scoreToTW(avgS) + '">' + scoreToText(avgS) + '</div><div class="text-[9px] font-label text-white/30">sentiment</div></div>' +
+        '<span class="cat-arrow text-white/20">&#9654;</span></div></div>' +
+        '<div class="cat-details"><div class="p-4 text-xs text-white/50 leading-relaxed space-y-2">' +
+        '<div><span class="text-[9px] font-label uppercase tracking-wider text-primary/60">Current Situation</span><br/>' + (cat.current_problems || '') + '</div>' +
+        '<div><span class="text-[9px] font-label uppercase tracking-wider text-primary/60">Policy Impact</span><br/>' + (cat.policy_impact || '') + '</div>' +
+        (cat.quote ? '<div class="italic text-white/30 pl-3 border-l-2 border-white/10">"' + cat.quote + '"</div>' : '') +
+        concerns + '</div>' +
+        '<button class="cat-details-toggle" onclick="toggleAgentsList(\'' + agId + '\',this,event)">View ' + n + ' individual agents</button>' +
+        '<div class="cat-agents-list" id="' + agId + '">';
+
+      for (const a of cat.agents) {
+        html += '<div class="agent-card p-3 border-b border-white/3"><div class="flex justify-between items-center mb-1">' +
+          '<span class="text-xs font-semibold text-white/80">' + a.name + '</span>' +
+          '<span class="text-xs font-bold ' + scoreToTW(a.sentiment) + '">' + scoreToText(a.sentiment) + '</span></div>' +
+          '<div class="text-[10px] text-white/30 mb-1">Age ' + a.age + ' / Impact: ' + (a.impact >= 0 ? '+' : '') + a.impact.toFixed(2) + '</div>' +
+          '<div class="text-[11px] text-white/40">' + a.backstory + '</div>' +
+          (a.scenario ? '<div class="agent-scenario mt-2">' + a.scenario + '</div>' : '') +
+          '<button class="mt-2 px-3 py-1.5 text-[9px] font-label uppercase tracking-widest border border-primary/30 text-primary rounded-full hover:bg-primary/10 transition-all" onclick="startChatWithAgent(' + a.id + ',event)">' +
+          '<span class="material-symbols-outlined text-[10px] align-middle mr-1">chat</span>Chat</button></div>';
+      }
+      html += '</div></div></div>';
+    }
+    document.getElementById('agent-list').innerHTML = html;
+    document.getElementById('agent-sidebar').classList.add('open');
+  }
+
+  function closeAgentSidebar() {
+    document.getElementById('agent-sidebar').classList.remove('open');
+    const cp = document.getElementById('agent-chat-panel');
+    if (cp.classList.contains('open')) cp.style.right = '20px';
+  }
+  function toggleCategory(id) { document.getElementById(id).classList.toggle('open'); }
+  function toggleAgentsList(id, btn, e) { e.stopPropagation(); const el = document.getElementById(id); el.classList.toggle('open'); btn.textContent = el.classList.contains('open') ? 'Hide individual agents' : 'View ' + el.children.length + ' individual agents'; }
+
+  // ─── Tab switching ──────────────────────────────────────
+  function switchTab(tab) {
+    // Knowledge-graph and outreach tabs were removed — only Globe is left.
+    activeTab = 'globe';
+    if (mapInstance) mapInstance.resize();
+  }
+
+  // ─── Knowledge Graph ───────────────────────────────────
+  function renderKnowledgeGraph(gd) {
+    if (graphRendered) return;
+    graphRendered = true;
+
+    const svg = d3.select('#graph-svg');
+    const overlay = document.getElementById('graph-overlay');
+    const w = overlay.clientWidth, h = overlay.clientHeight;
+    svg.attr('viewBox', [0, 0, w, h]);
+
+    const typeColors = {
+      stakeholder: '#f59e0b', agency: '#3b82f6', demographic: '#22c55e',
+      organization: '#a855f7', concept: '#00f0ff'
+    };
+
+    // Legend
+    const legend = svg.append('g').attr('transform', 'translate(20, 20)');
+    const types = Object.entries(typeColors);
+    types.forEach(([type, color], i) => {
+      const g = legend.append('g').attr('transform', 'translate(0,' + (i * 22) + ')');
+      g.append('circle').attr('r', 5).attr('cx', 6).attr('cy', 0).attr('fill', color).attr('opacity', 0.8);
+      g.append('text').attr('x', 18).attr('y', 4).attr('fill', '#666').attr('font-size', '10px')
+        .attr('font-family', 'Space Grotesk, sans-serif').attr('text-transform', 'uppercase')
+        .attr('letter-spacing', '0.05em').text(type);
+    });
+
+    const sim = d3.forceSimulation(gd.nodes)
+      .force('link', d3.forceLink(gd.edges).id(d => d.id).distance(110))
+      .force('charge', d3.forceManyBody().strength(-350))
+      .force('center', d3.forceCenter(w / 2, h / 2))
+      .force('collision', d3.forceCollide().radius(45));
+
+    const link = svg.append('g').selectAll('line').data(gd.edges).join('line')
+      .attr('stroke', '#1a1a2e').attr('stroke-width', d => d.strength * 2 + 0.5).attr('stroke-opacity', 0.6);
+
+    const edgeLabel = svg.append('g').selectAll('text').data(gd.edges).join('text')
+      .attr('class', 'edge-label').text(d => d.label);
+
+    const node = svg.append('g').selectAll('circle').data(gd.nodes).join('circle')
+      .attr('r', d => 8 + Math.abs(d.impact) * 12)
+      .attr('fill', d => typeColors[d.type] || '#00f0ff')
+      .attr('fill-opacity', 0.8)
+      .attr('stroke', d => typeColors[d.type] || '#00f0ff')
+      .attr('stroke-width', 2).attr('stroke-opacity', 0.3)
+      .style('cursor', 'pointer')
+      .call(d3.drag()
+        .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+        .on('drag', (e, d) => { d.fx = e.x; d.fy = e.y; })
+        .on('end', (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; })
+      );
+
+    // Tooltip on hover
+    const tooltip = d3.select('#graph-overlay').append('div')
+      .style('position', 'absolute').style('display', 'none').style('pointer-events', 'none')
+      .style('background', 'rgba(4,4,10,0.95)').style('border', '1px solid rgba(0,240,255,0.2)')
+      .style('border-radius', '10px').style('padding', '12px 16px').style('max-width', '260px')
+      .style('font-family', 'Inter, sans-serif').style('z-index', '10')
+      .style('backdrop-filter', 'blur(20px)');
+
+    node.on('mouseenter', (e, d) => {
+      const impactColor = d.impact >= 0.05 ? '#22c55e' : d.impact <= -0.05 ? '#ef4444' : '#eab308';
+      tooltip.style('display', 'block').html(
+        '<div style="font-size:13px;font-weight:700;color:white;margin-bottom:4px;font-family:Plus Jakarta Sans,sans-serif">' + d.label + '</div>' +
+        '<div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;color:' + (typeColors[d.type] || '#00f0ff') + ';margin-bottom:6px;font-family:Space Grotesk,sans-serif">' + d.type + '</div>' +
+        '<div style="font-size:11px;color:rgba(255,255,255,0.5);margin-bottom:6px">' + d.description + '</div>' +
+        '<div style="font-size:12px;font-weight:700;color:' + impactColor + '">Impact: ' + (d.impact >= 0 ? '+' : '') + d.impact.toFixed(2) + '</div>'
+      );
+    }).on('mousemove', (e) => {
+      const rect = overlay.getBoundingClientRect();
+      tooltip.style('left', (e.clientX - rect.left + 14) + 'px').style('top', (e.clientY - rect.top - 10) + 'px');
+    }).on('mouseleave', () => { tooltip.style('display', 'none'); });
+
+    const label = svg.append('g').selectAll('text').data(gd.nodes).join('text')
+      .attr('class', 'node-label')
+      .attr('dy', d => -(12 + Math.abs(d.impact) * 12))
+      .attr('text-anchor', 'middle').text(d => d.label);
+
+    sim.on('tick', () => {
+      link.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+      edgeLabel.attr('x', d => (d.source.x + d.target.x) / 2).attr('y', d => (d.source.y + d.target.y) / 2);
+      node.attr('cx', d => d.x).attr('cy', d => d.y);
+      label.attr('x', d => d.x).attr('y', d => d.y);
+    });
+  }
+
+  // ─── Agent Chat ──────────────────────────────────────────
+  let chatAgent = null, chatMessages = [], chatBusy = false;
+
+  function startChatWithAgent(agentId, event) {
+    if (event) event.stopPropagation();
+    if (!analysisResult || !analysisResult.simulation_result) return;
+    const agent = analysisResult.simulation_result.agents.find(a => a.id === agentId);
+    if (!agent) return;
+
+    chatAgent = agent;
+    chatMessages = [];
+
+    document.getElementById('chat-agent-name').textContent = agent.name;
+    document.getElementById('chat-agent-meta').textContent =
+      agent.type.replace(/_/g, ' ') + ' · Age ' + agent.age + ' · ' + agent.zone;
+
+    const msgContainer = document.getElementById('chat-messages');
+    msgContainer.innerHTML = '';
+
+    const greeting = agent.quote
+      ? '"' + agent.quote + '" — that\'s how I feel about this. What would you like to know?'
+      : 'Hi, I\'m ' + agent.name + '. Ask me anything about how this policy affects my life.';
+    appendChatMessage('agent', greeting);
+
+    const panel = document.getElementById('agent-chat-panel');
+    panel.style.right = document.getElementById('agent-sidebar').classList.contains('open') ? '460px' : '20px';
+    panel.classList.add('open');
+    document.getElementById('chat-input').focus();
+  }
+
+  function appendChatMessage(role, text) {
+    const container = document.getElementById('chat-messages');
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + role;
+    div.textContent = text;
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  async function sendChat() {
+    if (chatBusy || !chatAgent) return;
+    const input = document.getElementById('chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+
+    input.value = '';
+    appendChatMessage('user', text);
+    chatMessages.push({ role: 'user', content: text });
+
+    chatBusy = true;
+    const typing = document.createElement('div');
+    typing.className = 'chat-msg agent typing';
+    typing.textContent = chatAgent.name.split(' ')[0] + ' is thinking...';
+    typing.id = 'chat-typing';
+    document.getElementById('chat-messages').appendChild(typing);
+    document.getElementById('chat-messages').scrollTop = document.getElementById('chat-messages').scrollHeight;
+
+    try {
+      const resp = await fetch(API + '/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job_id: currentJobId, agent_id: chatAgent.id, messages: chatMessages }),
+      });
+      const data = await resp.json();
+      const typingEl = document.getElementById('chat-typing');
+      if (typingEl) typingEl.remove();
+
+      if (data.error) {
+        appendChatMessage('agent', 'Sorry, something went wrong. Try again.');
+      } else {
+        appendChatMessage('agent', data.reply);
+        chatMessages.push({ role: 'assistant', content: data.reply });
+      }
+    } catch (e) {
+      const typingEl = document.getElementById('chat-typing');
+      if (typingEl) typingEl.remove();
+      appendChatMessage('agent', 'Connection error. Please try again.');
+    }
+    chatBusy = false;
+  }
+
+  function closeChat() {
+    document.getElementById('agent-chat-panel').classList.remove('open');
+    chatAgent = null;
+    chatMessages = [];
+  }
+
+  // ─── Outreach Agent ──────────────────────────────────────
+  let outreachMessages = [], outreachBusy = false, lastDraftedTweet = '';
+
+  function appendOutreachMessage(role, text) {
+    const container = document.getElementById('outreach-messages');
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + (role === 'user' ? 'user' : 'agent');
+    div.textContent = text;
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+
+    // Check if reply contains a tweet draft
+    if (role === 'agent') {
+      const match = text.match(/\[TWEET\]([\s\S]*?)\[\/TWEET\]/);
+      if (match) {
+        lastDraftedTweet = match[1].trim();
+        document.getElementById('tweet-preview-text').textContent = lastDraftedTweet;
+        document.getElementById('tweet-char-count').textContent = lastDraftedTweet.length + '/280';
+        document.getElementById('tweet-status').textContent = '';
+        document.getElementById('tweet-preview').classList.remove('hidden');
+      }
+    }
+  }
+
+  async function sendOutreach() {
+    if (outreachBusy || !analysisResult) return;
+    const input = document.getElementById('outreach-input');
+    const text = input.value.trim();
+    if (!text) return;
+
+    input.value = '';
+    appendOutreachMessage('user', text);
+    outreachMessages.push({ role: 'user', content: text });
+
+    outreachBusy = true;
+    const typing = document.createElement('div');
+    typing.className = 'chat-msg agent typing';
+    typing.textContent = 'Thinking...';
+    typing.id = 'outreach-typing';
+    document.getElementById('outreach-messages').appendChild(typing);
+    document.getElementById('outreach-messages').scrollTop = document.getElementById('outreach-messages').scrollHeight;
+
+    try {
+      const resp = await fetch(API + '/api/outreach/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job_id: currentJobId, messages: outreachMessages }),
+      });
+      const data = await resp.json();
+      const typingEl = document.getElementById('outreach-typing');
+      if (typingEl) typingEl.remove();
+
+      if (data.error) {
+        appendOutreachMessage('agent', 'Error: ' + data.error);
+      } else {
+        appendOutreachMessage('agent', data.reply);
+        outreachMessages.push({ role: 'assistant', content: data.reply });
+      }
+    } catch (e) {
+      const typingEl = document.getElementById('outreach-typing');
+      if (typingEl) typingEl.remove();
+      appendOutreachMessage('agent', 'Connection error. Please try again.');
+    }
+    outreachBusy = false;
+  }
+
+  async function postTweet() {
+    if (!lastDraftedTweet) return;
+    const btn = document.getElementById('post-tweet-btn');
+    const status = document.getElementById('tweet-status');
+    btn.disabled = true;
+    btn.classList.add('opacity-50');
+    status.textContent = 'Posting...';
+    status.className = 'text-[10px] font-label self-center text-primary';
+
+    try {
+      const resp = await fetch(API + '/api/outreach/tweet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: lastDraftedTweet }),
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        status.textContent = 'Posted!';
+        status.className = 'text-[10px] font-label self-center text-emerald-400';
+      } else {
+        status.textContent = 'Failed: ' + (data.error || 'Unknown error');
+        status.className = 'text-[10px] font-label self-center text-red-400';
+      }
+    } catch (e) {
+      status.textContent = 'Network error';
+      status.className = 'text-[10px] font-label self-center text-red-400';
+    }
+    btn.disabled = false;
+    btn.classList.remove('opacity-50');
+  }
+
+  function showPage(id) { document.querySelectorAll('.page').forEach(p => p.classList.remove('active')); document.getElementById(id).classList.add('active'); }
+
+  // ─── Session-driven bootstrap ───────────────────────────
+  // When the page is opened from the policy-orchestrator pipeline, the map
+  // agent injects window.MAP_SESSION_ID and the page-upload swap happens at
+  // the top of this script. Now kick off the globe + data fetch.
+  if (window.HAS_SESSION) {
+    currentJobId = window.MAP_SESSION_ID;
+    // Make sure the mapbox token is loaded BEFORE initGlobe runs. /api/config
+    // is fetched at the top of the script; if it's slow we wait briefly.
+    (async function bootResults() {
+      // Wait up to 3s for the mapbox token to be set by /api/config.
+      for (let i = 0; i < 30; i++) {
+        if (mapboxgl && mapboxgl.accessToken &&
+            mapboxgl.accessToken !== 'MAPBOX_TOKEN_PLACEHOLDER') break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      try {
+        initGlobe();
+        pollStatus();
+      } catch (e) {
+        console.error('bootResults failed', e);
+        const status = document.getElementById('status-badge');
+        if (status) status.textContent = 'Error: ' + e.message;
+      }
+    })();
+  }
+</script>
+</body>
+</html>

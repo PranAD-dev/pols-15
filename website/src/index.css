@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    background: #06070b;
+  }
+}
+
+@layer components {
+  .glass {
+    @apply bg-white/[0.03] border border-white/[0.06] backdrop-blur-xl;
+  }
+  .btn {
+    @apply inline-flex items-center gap-2 px-5 py-3 rounded-xl font-medium text-sm transition-all;
+  }
+  .btn-primary {
+    @apply btn bg-accent text-bg hover:bg-accent/90;
+  }
+  .btn-ghost {
+    @apply btn text-muted hover:text-ink hover:bg-white/[0.04];
+  }
+  .btn-outline {
+    @apply btn border border-white/15 text-ink hover:bg-white/[0.04] hover:border-white/25;
+  }
+  .label {
+    @apply text-[10px] font-medium uppercase tracking-[0.18em] text-dim;
+  }
+  .card {
+    @apply glass rounded-2xl p-6;
+  }
+}
+
+/* Mapbox tweaks for dark UI */
+.mapboxgl-ctrl-attrib { display: none !important; }
+.mapboxgl-ctrl-logo { opacity: 0.4; }
+
+/* Subtle scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.16); }
